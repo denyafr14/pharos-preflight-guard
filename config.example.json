@@ -4,6 +4,7 @@
   "estimateBuffer": 1.2,
   "explorer": "https://atlantic.pharosscan.xyz/",
   "policy": {
+    "allowedSelectors": [],
     "allowedSenders": [
       "0xAe77195837d60192270E714bd8642Df93678b4D7",
       "0x6d6fdB7bAE7C24f997728130093F6c97fBB0F847",

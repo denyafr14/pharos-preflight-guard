@@ -274,3 +274,5 @@ fork, and no second live chain was available); (2) reuse by an actual
 *third-party developer* (only our own consumer project has imported it so
 far). Both are adoption facts, not code facts, and neither blocks
 submission.
+
+> **Update (audit fix, 10 Dec 2026):** `selectorAllowlist` no longer reads `PG_ALLOWED_SELECTORS`. Set `policy.allowedSelectors` (e.g. `["0x7cf5dab0"]`) in the config file instead; an empty list disables the rule. The env-var commands above describe the original Proof D run. See AUDIT-FIXES.md.

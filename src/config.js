@@ -18,7 +18,7 @@
 
 import { readFileSync, existsSync } from 'node:fs';
 import { loadPolicy } from './policy.js';
-import { validateRuleNames, RULE_NAMES } from './rules/index.js';
+import { validateRuleNames, validateCustomRules, RULE_NAMES } from './rules/index.js';
 import { isAddress } from './addresses.js';
 
 /** Guide's gas sizing: ceil(eth_estimateGas * 1.20). Overridable via config. */
@@ -89,6 +89,9 @@ function requireAddress(value, key, envName) {
  *   default 15000), quotaHeadroom (0..1, default 0), rules (array of known
  *   rule names, default = all rules in canonical order), policy (see
  *   src/policy.js — fail-closed defaults, every cap must be set in config).
+ * Code-only (overrides, never the JSON file): customRules — an array of
+ *   rule objects { name, check(ctx) } appended to `rules` and run through
+ *   the same evaluatePolicy path (see validateCustomRules).
  */
 export function loadConfig({ configPath, overrides = {} } = {}) {
   let file = {};
@@ -190,7 +193,22 @@ export function loadConfig({ configPath, overrides = {} } = {}) {
     }
   }
 
-  const policy = loadPolicy(file.policy ?? {});
+  // --- custom rules (API injection — code only, never the JSON file) -----
+  // Rule objects cannot live in a JSON config file, so they come only
+  // from loadConfig overrides: loadConfig({ overrides: { customRules } }).
+  // They are appended to the configured rule list and run through the
+  // same evaluatePolicy path as built-in rules. See
+  // validateCustomRules in src/rules/index.js.
+  let customRules = [];
+  if (overrides.customRules !== undefined) {
+    try {
+      customRules = validateCustomRules(overrides.customRules);
+    } catch (err) {
+      throw cfgErr(`${err.message} (pass customRules as loadConfig overrides, not in the config file)`);
+    }
+  }
+
+  const policy = loadPolicy(overrides.policy ?? file.policy ?? {});
   return {
     rpcUrl,
     chainId,
@@ -208,6 +226,7 @@ export function loadConfig({ configPath, overrides = {} } = {}) {
     pollIntervalMs,
     quotaHeadroom,
     rules: rules ?? [...RULE_NAMES],
+    customRules,
     policy,
   };
 }

@@ -92,3 +92,38 @@ export function validateRuleNames(names) {
   resolveRules(names); // throws on unknown
   return names;
 }
+
+/**
+ * Validate rule OBJECTS injected through the API (loadConfig
+ * `overrides.customRules`, or the `customRules` option of preflightCheck)
+ * — the way to add a rule WITHOUT editing this registry or any file
+ * under src/rules/. Returns the array unchanged (default []).
+ * Throws loudly on a bad shape or on a name that collides with a
+ * built-in rule, so a typo or an accidental shadowing can never
+ * silently change what the guard enforces.
+ */
+export function validateCustomRules(rules) {
+  if (rules == null) return [];
+  if (!Array.isArray(rules)) {
+    throw new Error('customRules must be an array of rule objects { name, description?, check(ctx) }');
+  }
+  const seen = new Set(RULE_NAMES);
+  for (const rule of rules) {
+    if (!rule || typeof rule !== 'object') {
+      throw new Error('customRules: each rule must be an object { name, check(ctx) }');
+    }
+    if (typeof rule.name !== 'string' || rule.name.trim() === '') {
+      throw new Error('customRules: each rule needs a non-empty string name');
+    }
+    if (typeof rule.check !== 'function') {
+      throw new Error(`customRules: rule "${rule.name}" needs a check(ctx) function`);
+    }
+    if (seen.has(rule.name)) {
+      throw new Error(
+        `customRules: rule name "${rule.name}" already exists as a built-in rule — pick a different name`,
+      );
+    }
+    seen.add(rule.name);
+  }
+  return rules;
+}

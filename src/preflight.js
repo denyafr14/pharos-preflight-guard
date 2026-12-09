@@ -30,6 +30,7 @@
 import { evaluatePolicy, REASONS } from './policy.js';
 import { simulateTx } from './simulator.js';
 import { buildPaymentContext, checkWillPay } from './sponsored/adapter.js';
+import { defaultRules } from './rules/index.js';
 
 /**
  * Suggest the fee fields to encode for a tx that passed preflight:
@@ -55,6 +56,8 @@ export function encodeParams(policy, tx, simulation) {
 }
 
 async function willPayOnce(provider, config, tx, simulation, encode) {
+  // No willPay address configured = the operator did not ask for this check.
+  // Once one IS configured, "could not check" is NOT a pass: see unavailable().
   if (!config.willPayAddress) return { checked: false, ok: null, error: null };
   if (typeof provider.getTransactionCount !== 'function') {
     return { checked: false, ok: null, error: 'provider cannot report the sender nonce, willPay skipped' };
@@ -82,9 +85,26 @@ async function willPayOnce(provider, config, tx, simulation, encode) {
   }
 }
 
-function evaluateOnce(config, tx, simulation, usage) {
+/** willPay was requested + configured but produced no answer => fail closed. */
+function unavailable(config, wp, wanted) {
+  return Boolean(wanted && config.willPayAddress && !wp.checked);
+}
+
+function evaluateOnce(config, tx, simulation, usage, extraRules = []) {
+  // Rule composition: configured names, then rules injected through the
+  // API (config.customRules from loadConfig overrides, plus any
+  // customRules passed to this preflightCheck call). A hand-built config
+  // without `rules` means "all built-in rules" — the injected ones are
+  // appended to that default set, never a replacement for it.
+  const injected = [...(config.customRules ?? []), ...extraRules];
+  const rules =
+    config.rules == null
+      ? injected.length
+        ? [...defaultRules(), ...injected]
+        : null
+      : [...config.rules, ...injected];
   return evaluatePolicy(config.policy, tx, simulation, usage, {
-    rules: config.rules,
+    rules,
     quotaHeadroom: config.quotaHeadroom,
   });
 }
@@ -95,16 +115,19 @@ function evaluateOnce(config, tx, simulation, usage) {
  * simulation + policy (+ willPay) and abort if anything changed.
  *
  * @param {object} args  { provider, tx, config, tracker?, recheck?: bool,
- *   willPay?: bool }
+ *   willPay?: bool, customRules?: rule[] }
+ *   customRules: rule objects { name, check(ctx) } injected for this one
+ *   call — appended to config.rules and config.customRules, run through
+ *   the same evaluatePolicy path. No edit to src/rules/index.js needed.
  * @returns the final decision object: { decision, reasons, rules,
  *   estimatedGas, estimatedCostWei, revertReason, quotaAfter,
  *   encode: { gasLimit, maxFeePerGas, ceiling },
  *   simulation, rechecked, recheckChanged?, willPay: {checked, ok, error} }
  */
-export async function preflightCheck({ provider, tx, config, tracker = null, recheck = true, willPay = true }) {
+export async function preflightCheck({ provider, tx, config, tracker = null, recheck = true, willPay = true, customRules = [] }) {
   const usage = tracker ? tracker.usageFor(tx.from) : {};
   const simulation = await simulateTx(provider, tx, { estimateBuffer: config.estimateBuffer });
-  const result = evaluateOnce(config, tx, simulation, usage);
+  const result = evaluateOnce(config, tx, simulation, usage, customRules);
   const encode = encodeParams(config.policy, tx, simulation);
   const wp = willPay ? await willPayOnce(provider, config, tx, simulation, encode) : { checked: false, ok: null, error: null };
 
@@ -123,12 +146,19 @@ export async function preflightCheck({ provider, tx, config, tracker = null, rec
       reasons: [...new Set([...result.reasons, REASONS.WILLPAY_DECLINED])],
     };
   }
+  if (unavailable(config, wp, willPay)) {
+    return {
+      ...base,
+      decision: 'DENY',
+      reasons: [...new Set([...result.reasons, REASONS.WILLPAY_UNAVAILABLE])],
+    };
+  }
   if (result.decision === 'DENY' || !recheck) return base;
 
   // --- re-check immediately before signing -------------------------------
   const simulation2 = await simulateTx(provider, tx, { estimateBuffer: config.estimateBuffer });
   const usage2 = tracker ? tracker.usageFor(tx.from) : {};
-  const result2 = evaluateOnce(config, tx, simulation2, usage2);
+  const result2 = evaluateOnce(config, tx, simulation2, usage2, customRules);
   const encode2 = encodeParams(config.policy, tx, simulation2);
   const wp2 = willPay ? await willPayOnce(provider, config, tx, simulation2, encode2) : { checked: false, ok: null, error: null };
 
@@ -136,12 +166,13 @@ export async function preflightCheck({ provider, tx, config, tracker = null, rec
     simulation2.estimatedGas !== simulation.estimatedGas ||
     simulation2.gasPriceWei !== simulation.gasPriceWei ||
     simulation2.reverted !== simulation.reverted;
+  const wp2Unavailable = unavailable(config, wp2, willPay);
   const decisionChanged =
-    result2.decision === 'DENY' || (wp2.checked && wp2.ok === false) || numbersMoved;
+    result2.decision === 'DENY' || (wp2.checked && wp2.ok === false) || wp2Unavailable || numbersMoved;
   if (!decisionChanged) {
     return { ...base, rechecked: true, simulation: simulation2, encode: encode2, willPay: wp2 };
   }
-  const reasons = [...new Set([...result2.reasons, REASONS.RECHECK_CHANGED, ...(wp2.checked && wp2.ok === false ? [REASONS.WILLPAY_DECLINED] : [])])];
+  const reasons = [...new Set([...result2.reasons, REASONS.RECHECK_CHANGED, ...(wp2.checked && wp2.ok === false ? [REASONS.WILLPAY_DECLINED] : []), ...(wp2Unavailable ? [REASONS.WILLPAY_UNAVAILABLE] : [])])];
   return {
     ...result2,
     reasons,

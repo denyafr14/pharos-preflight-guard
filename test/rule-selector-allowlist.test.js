@@ -4,7 +4,7 @@
 // (src/rules/selector-allowlist.js), one registration line in
 // src/rules/index.js, one name in config `rules`. No change to
 // src/policy.js or the engine. The selector set comes from the
-// PG_ALLOWED_SELECTORS env var; unset = the rule is disabled.
+// policy.allowedSelectors config key; empty list = the rule is disabled.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,9 +15,10 @@ import { resolveRules } from '../src/rules/index.js';
 const INCREMENT = '0x7cf5dab0';
 const RUN = '0xa444f5e9';
 
-function ctxWith(data) {
+function ctxWith(data, selectors = []) {
   return {
     policy: loadPolicy({
+      allowedSelectors: selectors,
       allowedSenders: ['0x1111111111111111111111111111111111111111'],
       allowedTargets: ['0x3333333333333333333333333333333333333333'],
       maxGasPerTx: 200000,
@@ -44,48 +45,29 @@ function ctxWith(data) {
   };
 }
 
-function withEnv(value, fn) {
-  const prev = process.env.PG_ALLOWED_SELECTORS;
-  try {
-    if (value == null) delete process.env.PG_ALLOWED_SELECTORS;
-    else process.env.PG_ALLOWED_SELECTORS = value;
-    return fn();
-  } finally {
-    if (prev == null) delete process.env.PG_ALLOWED_SELECTORS;
-    else process.env.PG_ALLOWED_SELECTORS = prev;
-  }
-}
-
-test('selectorAllowlist: disabled when PG_ALLOWED_SELECTORS is unset', () => {
-  withEnv(null, () => {
-    assert.deepEqual(selectorAllowlistRule.check(ctxWith(`${RUN}0000000000000000000000000000000000000000000000000000000000000001`)), []);
-    assert.deepEqual(selectorAllowlistRule.check(ctxWith(`${INCREMENT}0000000000000000000000000000000000000000000000000000000000000001`)), []);
-  });
+test('selectorAllowlist: disabled when policy.allowedSelectors is empty', () => {
+  assert.deepEqual(selectorAllowlistRule.check(ctxWith(`${RUN}0000000000000000000000000000000000000000000000000000000000000001`)), []);
+  assert.deepEqual(selectorAllowlistRule.check(ctxWith(`${INCREMENT}0000000000000000000000000000000000000000000000000000000000000001`)), []);
 });
 
 test('selectorAllowlist: allows a listed selector, denies any other', () => {
-  withEnv(INCREMENT, () => {
-    assert.deepEqual(
-      selectorAllowlistRule.check(ctxWith(`${INCREMENT}0000000000000000000000000000000000000000000000000000000000000001`)),
-      [],
-    );
-    assert.deepEqual(
-      selectorAllowlistRule.check(ctxWith(`${RUN}0000000000000000000000000000000000000000000000000000000000000001`)),
-      ['SELECTOR_NOT_ALLOWLISTED'],
-    );
-  });
+  assert.deepEqual(
+    selectorAllowlistRule.check(ctxWith(`${INCREMENT}0000000000000000000000000000000000000000000000000000000000000001`, [INCREMENT])),
+    [],
+  );
+  assert.deepEqual(
+    selectorAllowlistRule.check(ctxWith(`${RUN}0000000000000000000000000000000000000000000000000000000000000001`, [INCREMENT])),
+    ['SELECTOR_NOT_ALLOWLISTED'],
+  );
 });
 
 test('selectorAllowlist: empty calldata passes (plain transfer is valueCap business)', () => {
-  withEnv(INCREMENT, () => {
-    assert.deepEqual(selectorAllowlistRule.check(ctxWith('0x')), []);
-  });
+  assert.deepEqual(selectorAllowlistRule.check(ctxWith('0x', [INCREMENT])), []);
 });
 
-test('selectorAllowlist: malformed selector in env fails loudly', () => {
-  withEnv('0xZZZ', () => {
-    assert.throws(() => selectorAllowlistRule.check(ctxWith('0x')), /invalid selector/);
-  });
+test('selectorAllowlist: malformed selector in policy fails loudly at load time', () => {
+  assert.throws(() => loadPolicy({ allowedSelectors: ['0xZZZ'] }), /invalid selector/);
+  assert.throws(() => loadPolicy({ allowedSelectors: 'nope' }), /array of 4-byte selectors/);
 });
 
 test('selectorAllowlist: registered in the rule registry by name', () => {
@@ -94,8 +76,7 @@ test('selectorAllowlist: registered in the rule registry by name', () => {
 });
 
 test('selectorAllowlist: end-to-end via evaluatePolicy — DENY for run(), ALLOW for increment()', () => {
-  withEnv(INCREMENT, () => {
-    const policy = ctxWith('0x').policy;
+    const policy = ctxWith('0x', [INCREMENT]).policy;
     const runTx = ctxWith(`${RUN}0000000000000000000000000000000000000000000000000000000000000001`).tx;
     const incTx = ctxWith(`${INCREMENT}0000000000000000000000000000000000000000000000000000000000000001`).tx;
     const sim = { estimatedGas: 50000n, estimatedCostWei: 50000000000000n, reverted: false };
@@ -105,5 +86,5 @@ test('selectorAllowlist: end-to-end via evaluatePolicy — DENY for run(), ALLOW
     const allowed = evaluatePolicy(policy, incTx, sim, {}, { rules: ['selectorAllowlist'] });
     assert.equal(allowed.decision, 'ALLOW');
     assert.deepEqual(allowed.reasons, []);
-  });
 });
+

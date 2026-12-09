@@ -40,6 +40,10 @@ export const REASONS = {
   REVERT_WOULD_CONSUME_QUOTA: 'REVERT_WOULD_CONSUME_QUOTA',
   // Produced by the preflight flow (src/preflight.js), not by a rule:
   RECHECK_CHANGED: 'RECHECK_CHANGED',
+  WILLPAY_UNAVAILABLE: 'WILLPAY_UNAVAILABLE',
+  ESTIMATE_UNAVAILABLE: 'ESTIMATE_UNAVAILABLE',
+  GAS_PRICE_UNKNOWN: 'GAS_PRICE_UNKNOWN',
+  SELECTOR_NOT_ALLOWLISTED: 'SELECTOR_NOT_ALLOWLISTED',
   WILLPAY_DECLINED: 'WILLPAY_DECLINED',
   MISSING_FIELD: 'MISSING_FIELD',
   INVALID_ADDRESS: 'INVALID_ADDRESS',
@@ -58,6 +62,9 @@ export function defaultPolicy() {
     allowedSenders: [],
     allowedTargets: [],
     blockedTargets: [],
+    // 4-byte calldata selectors (e.g. '0x7cf5dab0') for the selectorAllowlist
+    // rule. EMPTY = that rule is explicitly disabled (passes everything).
+    allowedSelectors: [],
     maxGasPerTx: 0,
     maxGasPriceWei: 0n,
     maxValueWei: 0n,
@@ -71,6 +78,7 @@ export function defaultPolicy() {
 const WEI_KEYS = new Set(['maxGasPriceWei', 'maxValueWei', 'perSenderDailyCostCapWei', 'globalDailyCostCapWei']);
 const GAS_KEYS = new Set(['maxGasPerTx', 'perSenderDailyGasCap', 'globalDailyGasCap']);
 const LIST_KEYS = new Set(['allowedSenders', 'allowedTargets', 'blockedTargets']);
+const SELECTOR_RE = /^0x[0-9a-fA-F]{8}$/;
 
 function toNonNegativeInt(value, key) {
   let n;
@@ -96,6 +104,14 @@ export function validatePolicy(policy) {
       if (!isAddress(addr)) throw new Error(`policy error: ${key} contains an invalid address: ${addr}`);
     }
   }
+  if (!Array.isArray(policy.allowedSelectors)) {
+    throw new Error('policy error: allowedSelectors must be an array of 4-byte selectors');
+  }
+  for (const sel of policy.allowedSelectors) {
+    if (typeof sel !== 'string' || !SELECTOR_RE.test(sel)) {
+      throw new Error(`policy error: allowedSelectors contains an invalid selector: ${sel} (expected e.g. 0xa444f5e9)`);
+    }
+  }
   for (const key of [...GAS_KEYS, ...WEI_KEYS]) {
     toNonNegativeInt(policy[key], key);
   }
@@ -117,6 +133,8 @@ export function loadPolicy(raw = {}) {
       policy[key] = toNonNegativeInt(value, key);
     } else if (LIST_KEYS.has(key) && Array.isArray(value)) {
       policy[key] = value.map(normaliseAddress);
+    } else if (key === 'allowedSelectors' && Array.isArray(value)) {
+      policy[key] = value.map((s) => (typeof s === 'string' ? s.toLowerCase() : s));
     } else {
       policy[key] = value;
     }
@@ -145,7 +163,10 @@ export function applyHeadroom(cap, headroom) {
  * @param {object} simulation  { estimatedGas?, sizedGasLimit?, estimatedCostWei?,
  *   gasPriceWei?, reverted?, revertReason? } — produced by src/simulator.js,
  *   or hand-built in tests. Missing fields fall back to the tx's own
- *   declared gasLimit / gasPrice.
+ *   declared gasLimit / gasPrice. NOTE: simulation.estimatedCostWei is the
+ *   simulator's network-price estimate; the engine does NOT trust it for
+ *   the caps — the cost the rules see is the on-chain reservation,
+ *   estimatedGas * min(effective price, policy ceiling) (see below).
  * @param {object} usage  { senderGasUsed, senderCostWeiUsed, globalGasUsed, globalCostWeiUsed }
  * @param {object} opts  { rules?: string[] | rule objects, quotaHeadroom?: number }
  *   rules: names from the registry (src/rules/index.js) or rule objects
@@ -187,11 +208,27 @@ export function evaluatePolicy(policy, tx, simulation = {}, usage = {}, opts = {
       : simulation.estimatedGas != null
         ? BigInt(simulation.estimatedGas)
         : gasLimit ?? 100_000n;
+  // Cost of THIS tx — the ON-CHAIN RESERVATION, not the network-price
+  // estimate. When a 0x53 tx is validated the sponsor reserves
+  // gasLimit * maxFeePerGas upfront, and the maxFeePerGas that will be
+  // encoded is the effective price clamped to the policy ceiling (see
+  // encodeParams in src/preflight.js — same precedence, same clamp).
+  // The simulator's estimatedCostWei is only a network-price estimate
+  // (gas * current gasPrice) and must NOT be trusted for the caps: a
+  // simulation made at 1 gwei says nothing about a tx encoded at 10.
+  // When the effective price is unknown the cost is 0 here and the
+  // GAS_PRICE_UNKNOWN invariant below DENYs the tx anyway.
+  const encodedMaxFeePerGas =
+    effectiveGasPrice != null
+      ? effectiveGasPrice > BigInt(policy.maxGasPriceWei)
+        ? BigInt(policy.maxGasPriceWei)
+        : effectiveGasPrice
+      : null;
   const estimatedCostWei =
-    simulation.estimatedCostWei != null
-      ? BigInt(simulation.estimatedCostWei)
-      : effectiveGasPrice != null
-        ? estimatedGas * effectiveGasPrice
+    encodedMaxFeePerGas != null
+      ? estimatedGas * encodedMaxFeePerGas
+      : simulation.estimatedCostWei != null
+        ? BigInt(simulation.estimatedCostWei)
         : 0n;
 
   // --- rule composition -------------------------------------------------
@@ -206,6 +243,14 @@ export function evaluatePolicy(policy, tx, simulation = {}, usage = {}, opts = {
     globalDailyGasCap: applyHeadroom(policy.globalDailyGasCap, headroom),
     globalDailyCostCapWei: applyHeadroom(policy.globalDailyCostCapWei, headroom),
   };
+
+  // --- fail-closed invariants (engine level, NOT rules) -------------------
+  // These hold even when a custom `rules` list omits a rule: a tx whose
+  // gas or price is unknown must never be approved on a made-up number.
+  if (simulation.available === false && !simulation.reverted) {
+    reasons.push(REASONS.ESTIMATE_UNAVAILABLE);
+  }
+  if (effectiveGasPrice == null) reasons.push(REASONS.GAS_PRICE_UNKNOWN);
 
   const rules = resolveRuleOpt(opts.rules);
   const ctx = {

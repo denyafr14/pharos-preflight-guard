@@ -3,53 +3,27 @@
 // A sponsor usually wants to allow only specific functions on an
 // allowlisted target (e.g. ReferenceApp.run / GaslessCounter.increment),
 // not every function the target exposes. The target-level allowlist rule
-// cannot express that, so this rule checks the first 4 bytes of
-// calldata against a configured selector set.
+// cannot express that, so this rule checks the first 4 bytes of calldata
+// against `policy.allowedSelectors`.
 //
-// Configuration: the PG_ALLOWED_SELECTORS environment variable, a
-// comma-separated list of 4-byte selectors, e.g.
-//   PG_ALLOWED_SELECTORS=0xa444f5e9,0x7cf5dab0
-// When the variable is unset or empty the rule is DISABLED and passes
-// everything (so adding the rule to a config without setting the variable
-// changes nothing). Empty calldata (a plain value transfer, no function
-// call) always passes — value transfers are the valueCap rule's business.
+// Configuration: `policy.allowedSelectors` in the config file, an array of
+// 4-byte selectors, e.g. ["0xa444f5e9", "0x7cf5dab0"]. Validated at
+// startup (src/policy.js). EMPTY ARRAY = the rule is explicitly DISABLED
+// and passes everything — list selectors to turn it on. Empty calldata (a
+// plain value transfer) always passes; that is the valueCap rule's job.
 //
-// Malformed entries fail loudly (throw) so a typo cannot silently
-// disable the check. This rule reads no policy key: the policy shape in
-// src/policy.js is unchanged, which is what makes this a pure extension
-// — one file here, one import line in src/rules/index.js, one name in
-// config `rules`.
-
-export const SELECTOR_RULE_ENV = 'PG_ALLOWED_SELECTORS';
-
-function allowedSelectors() {
-  const raw = process.env[SELECTOR_RULE_ENV];
-  if (raw == null || raw.trim() === '') return null; // disabled
-  const selectors = raw
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  for (const s of selectors) {
-    if (!/^0x[0-9a-f]{8}$/.test(s)) {
-      throw new Error(
-        `selectorAllowlist: invalid selector in ${SELECTOR_RULE_ENV}: ${s} ` +
-          `(expected 4-byte selectors like 0xa444f5e9)`,
-      );
-    }
-  }
-  return new Set(selectors);
-}
+// Pure: reads only ctx.policy / ctx.tx. No environment variables.
 
 export const selectorAllowlistRule = {
   name: 'selectorAllowlist',
   description:
-    'Calldata selector must be in PG_ALLOWED_SELECTORS (unset = rule disabled); empty calldata passes.',
+    'Calldata selector must be in policy.allowedSelectors (empty list = rule disabled); empty calldata passes.',
   check(ctx) {
-    const allowed = allowedSelectors();
-    if (allowed == null) return [];
+    const allowed = ctx.policy.allowedSelectors ?? [];
+    if (allowed.length === 0) return [];
     const data = typeof ctx.tx?.data === 'string' ? ctx.tx.data : '0x';
-    if (data.length <= 2) return []; // no function call
+    if (data.length <= 2) return [];
     const selector = data.slice(0, 10).toLowerCase();
-    return allowed.has(selector) ? [] : ['SELECTOR_NOT_ALLOWLISTED'];
+    return allowed.includes(selector) ? [] : ['SELECTOR_NOT_ALLOWLISTED'];
   },
 };

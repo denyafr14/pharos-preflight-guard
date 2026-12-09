@@ -15,6 +15,13 @@
 // upfront on gasLimit * maxFeePerGas. The raw estimate is still reported
 // as `estimatedGas` so the buffer is visible, not hidden.
 //
+// `estimatedCostWei` here is the NETWORK-PRICE estimate (sized gas *
+// current gasPrice). It is informational only: the policy engine
+// (src/policy.js) re-derives the cost the caps see as the on-chain
+// reservation, sizedGasLimit * maxFeePerGas-as-encoded (effective price
+// clamped to the policy ceiling), because the network price can be far
+// below the fee the tx is actually encoded with.
+//
 // If the RPC is unreachable, or the tx cannot be estimated (e.g. it would
 // revert, or the target is a dummy address with no code), the simulator
 // reports `available: false` with a reason instead of inventing numbers.

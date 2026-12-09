@@ -45,46 +45,63 @@ export function warnHeadroom({ policy, quotaHeadroom, tracker, watchedSenders, l
 
 export async function pollOnce(provider, { sponsorAddress, watchedSenders, tracker, fromBlock, onTx }) {
   const latest = await provider.getBlockNumber();
-  const start = fromBlock ?? latest;
+  // Resume point: an explicit --from-block wins, else the persisted
+  // cursor (last fully scanned block + 1), else "latest" (first run).
+  // Starting from the cursor — not from latest — is what makes downtime
+  // blocks get scanned on restart instead of skipped.
+  const cursor = tracker?.lastScannedBlock?.() ?? null;
+  const start = fromBlock ?? (cursor != null ? cursor + 1 : latest);
   const found = [];
   for (let n = start; n <= latest; n++) {
     const block = await provider.getBlock(n, true);
-    if (!block || !block.transactions) continue;
-    for (const tx of block.transactions) {
-      const from = (tx.from ?? '').toLowerCase();
-      const to = (tx.to ?? '').toLowerCase();
-      const isWatchedSender = watchedSenders.some((s) => s.toLowerCase() === from);
-      const isSponsorTarget = sponsorAddress && to === sponsorAddress.toLowerCase();
-      if (!isWatchedSender && !isSponsorTarget) continue;
-      let receipt = null;
-      let gasUsed = null;
-      let costWei = null;
-      try {
-        receipt = await provider.getTransactionReceipt(tx.hash);
-        if (receipt) {
-          gasUsed = receipt.gasUsed;
-          const price = tx.gasPrice ?? tx.maxFeePerGas ?? 0n;
-          costWei = gasUsed * BigInt(price);
-          if (tracker) tracker.record(tx.from, gasUsed, costWei);
+    if (block?.transactions) {
+      for (const tx of block.transactions) {
+        const from = (tx.from ?? '').toLowerCase();
+        const to = (tx.to ?? '').toLowerCase();
+        const isWatchedSender = watchedSenders.some((s) => s.toLowerCase() === from);
+        const isSponsorTarget = sponsorAddress && to === sponsorAddress.toLowerCase();
+        if (!isWatchedSender && !isSponsorTarget) continue;
+        // "Sponsored" is a property of the tx, not of the sender: type
+        // 0x53, or a call to the sponsor itself. A watched sender's plain
+        // type-2 tx is paid by the sender, not the sponsor — recording it
+        // would inflate the sponsor's quota usage. Such txs are still
+        // reported in `found` (sponsored: false) for visibility.
+        const sponsored = isSponsoredTx(tx) || Boolean(isSponsorTarget);
+        let receipt = null;
+        let gasUsed = null;
+        let costWei = null;
+        try {
+          receipt = await provider.getTransactionReceipt(tx.hash);
+          if (receipt) {
+            gasUsed = receipt.gasUsed;
+            const price = tx.gasPrice ?? tx.maxFeePerGas ?? 0n;
+            costWei = gasUsed * BigInt(price);
+            if (tracker && sponsored) tracker.record(tx.from, gasUsed, costWei);
+          }
+        } catch {
+          // Receipt unavailable (tx still pending in the block fetch, or RPC
+          // hiccup) — report the tx, record nothing.
         }
-      } catch {
-        // Receipt unavailable (tx still pending in the block fetch, or RPC
-        // hiccup) — report the tx, record nothing.
+        const entry = {
+          blockNumber: n,
+          hash: tx.hash,
+          from: tx.from,
+          to: tx.to,
+          type: tx.type,
+          sponsored,
+          gasUsed: gasUsed?.toString() ?? null,
+          costWei: costWei?.toString() ?? null,
+          status: receipt?.status ?? null,
+        };
+        found.push(entry);
+        if (onTx) onTx(entry);
       }
-      const entry = {
-        blockNumber: n,
-        hash: tx.hash,
-        from: tx.from,
-        to: tx.to,
-        type: tx.type,
-        sponsored: isSponsoredTx(tx) || Boolean(isSponsorTarget),
-        gasUsed: gasUsed?.toString() ?? null,
-        costWei: costWei?.toString() ?? null,
-        status: receipt?.status ?? null,
-      };
-      found.push(entry);
-      if (onTx) onTx(entry);
     }
+    // Advance the cursor per block, AFTER that block is fully processed:
+    // if the poll dies mid-range the cursor sits at the last complete
+    // block, so the restart resumes after it instead of re-recording the
+    // txs of a half-scanned block a second time.
+    if (tracker) tracker.setLastScannedBlock(n);
   }
   return { latestBlock: latest, found };
 }
