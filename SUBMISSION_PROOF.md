@@ -10,7 +10,7 @@
 
 - **Track:** Preflight Guard / Monitor (SDK or CLI)
 - **Repo:** https://github.com/denyafr14/pharos-preflight-guard
-- **Commit:** 149c85b85052629d85de40e76d6b18bca5b2beb6
+- **Commit:** 354ed361f468f00fb8c43dbe96d47daa084d49d3
 - **What it does (2–3 sentences):** A CLI that simulates a transaction on
   Atlantic Testnet, checks it against a sponsor quota policy (allowlist,
   per-sender + global daily caps, gas/price ceilings, revert-cost rule),
@@ -72,7 +72,7 @@
 
 ### Preflight decisions (this tool, off-chain, reproducible)
 
-- `npm test` — 51/51 PASS (policy, quota, 0x53 adapter sign/decode/willPay, generic config, composable rules, willPay re-check)
+- `npm test` — 76/76 PASS (policy, quota, 0x53 adapter sign/decode/willPay, generic config, composable rules, willPay re-check, Sonnet audit fail-closed fixes + reservation cost + monitor cursor + quota lock + custom rule injection)
 - `node src/cli.js boundaries` — 8/8 PASS (B1 ALLOW, B2 sender-not-allowlisted,
   B3 target-not-allowlisted, B4 gas-cap, B5 revert-cost, B6 per-sender cap,
   B7 gas-price cap, B8 global cap)
