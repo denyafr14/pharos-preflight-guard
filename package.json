@@ -1,0 +1,23 @@
+{
+  "bin": {
+    "preflight-guard": "./src/cli.js"
+  },
+  "dependencies": {
+    "ethers": "^6.13.0"
+  },
+  "description": "Preflight Guard / Monitor (CLI) \u2014 simulate a Pharos Atlantic Testnet transaction before sending, check it against a sponsor quota policy, reject quota-draining txs, and monitor sponsored txs on-chain afterwards. Built for the 'Build Gasless on Pharos' developer challenge (7-17 Dec 2026).",
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "name": "preflight-guard",
+  "private": true,
+  "scripts": {
+    "boundaries": "node src/cli.js boundaries",
+    "check": "node src/cli.js check",
+    "monitor": "node src/cli.js monitor",
+    "test": "node --test test/policy.test.js test/quota-adapter.test.js test/fix-pass.test.js test/rule-selector-allowlist.test.js"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

@@ -1,0 +1,4 @@
+node_modules/
+.preflight-state.json
+.env
+dist/

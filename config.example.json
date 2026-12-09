@@ -1,0 +1,45 @@
+{
+  "chainId": 688689,
+  "challengeSponsorAddress": "0xfa219F1493D5ee63cEbC266327E40F0A299D431B",
+  "estimateBuffer": 1.2,
+  "explorer": "https://atlantic.pharosscan.xyz/",
+  "policy": {
+    "allowedSenders": [
+      "0xAe77195837d60192270E714bd8642Df93678b4D7",
+      "0x6d6fdB7bAE7C24f997728130093F6c97fBB0F847",
+      "0xfbE301316E4A87647f5b0d538Cc385a62e118c57"
+    ],
+    "allowedTargets": [
+      "0x3333333333333333333333333333333333333333",
+      "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983"
+    ],
+    "blockedTargets": [],
+    "globalDailyCostCapWei": "100000000000000000",
+    "globalDailyGasCap": 10000000,
+    "maxGasPerTx": 500000,
+    "maxGasPriceWei": "20000000000",
+    "maxValueWei": "0",
+    "perSenderDailyCostCapWei": "20000000000000000",
+    "perSenderDailyGasCap": 2000000
+  },
+  "pollIntervalMs": 15000,
+  "quotaHeadroom": 0.1,
+  "referenceAppAddress": "0x8C8bd92385A2945b1C9Dc3e6E33b4b24E09c0983",
+  "rpcUrl": "https://atlantic.dplabs-internal.com",
+  "rules": [
+    "allowlist",
+    "selectorAllowlist",
+    "gasCap",
+    "gasPriceCap",
+    "valueCap",
+    "dailyQuotaGas",
+    "dailyQuotaCost",
+    "revertCost"
+  ],
+  "sponsorAddress": "0xfa219F1493D5ee63cEbC266327E40F0A299D431B",
+  "sponsorRegistryAddress": "0x6971878d08a820dcd2ac83a879752788ade4f6c5",
+  "stateFile": "./.preflight-state.json",
+  "targetedSponsorAddress": "0x78e4F60a08118F57b63f063bAC296cC38a4adA66",
+  "tokenSymbol": "PROS",
+  "willPayAddress": "0xfa219F1493D5ee63cEbC266327E40F0A299D431B"
+}
