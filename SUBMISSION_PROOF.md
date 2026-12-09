@@ -10,7 +10,7 @@
 
 - **Track:** Preflight Guard / Monitor (SDK or CLI)
 - **Repo:** https://github.com/denyafr14/pharos-preflight-guard
-- **Commit:** a6a82855992781062772ca84fd558dd9507d341b
+- **Commit:** 7ad90c74b20f24a0dc071d8a7d93ece2647d89c3
 - **What it does (2–3 sentences):** A CLI that simulates a transaction on
   Atlantic Testnet, checks it against a sponsor quota policy (allowlist,
   per-sender + global daily caps, gas/price ceilings, revert-cost rule),
